@@ -1,4 +1,10 @@
 <?php
+// Samakan timezone PHP dengan zona waktu operasional (WIB).
+// Tanpa ini, server (biasanya UTC di Railway) bisa menganggap "hari ini"
+// berbeda dari CURRENT_DATE di Postgres saat dini hari WIB, sehingga
+// filter tanggal_booking = hari ini di dashboard bisa meleset/kosong.
+date_default_timezone_set('Asia/Jakarta');
+
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }

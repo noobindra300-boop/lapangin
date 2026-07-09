@@ -1,10 +1,14 @@
 <?php
 require_once 'koneksi.php';
 
-// 1. Fetch Today's Stats from v_ringkasan_pendapatan_harian
+// 1. Fetch Today's Stats
+// Catatan: v_ringkasan_pendapatan_harian hanya menghitung booking berstatus
+// Terkonfirmasi/Selesai DAN pendapatan hanya dihitung dari pembayaran yang
+// sudah Lunas. Booking yang baru dibuat (status Terkonfirmasi tapi
+// pembayaran masih Pending) tetap terhitung sebagai booking, tapi
+// pendapatannya akan tampil Rp 0 sampai pembayaran dikonfirmasi Lunas.
 $today = date('Y-m-d');
 try {
-    // Pendapatan hari ini & total booking hari ini
     $today_stmt = $pdo->prepare("
         SELECT COALESCE(SUM(total_pendapatan), 0) as pendapatan_hari_ini,
                COALESCE(SUM(total_booking), 0) as booking_hari_ini
@@ -19,6 +23,36 @@ try {
 } catch (PDOException $e) {
     $pendapatan_hari_ini = 0;
     $booking_hari_ini = 0;
+}
+
+// 1b. Hitung juga booking hari ini yang statusnya masih 'Menunggu'
+// (belum masuk view v_ringkasan_pendapatan_harian karena view itu hanya
+// menghitung status Terkonfirmasi/Selesai). Ini supaya angka di dashboard
+// tidak menyesatkan seolah tidak ada aktivitas sama sekali hari ini.
+try {
+    $menunggu_stmt = $pdo->prepare("
+        SELECT COUNT(*) FROM booking_fasilitas 
+        WHERE tanggal_booking = :today AND status_booking = 'Menunggu'
+    ");
+    $menunggu_stmt->execute([':today' => $today]);
+    $booking_menunggu_hari_ini = (int)$menunggu_stmt->fetchColumn();
+} catch (PDOException $e) {
+    $booking_menunggu_hari_ini = 0;
+}
+
+// 1c. Pendapatan hari ini yang statusnya masih Pending (belum Lunas),
+// supaya admin tahu ada uang yang "menggantung" menunggu konfirmasi.
+try {
+    $pending_stmt = $pdo->prepare("
+        SELECT COALESCE(SUM(p.jumlah_bayar), 0)
+        FROM pembayaran_booking p
+        JOIN booking_fasilitas b ON b.id_booking = p.id_booking
+        WHERE b.tanggal_booking = :today AND p.status_pembayaran = 'Pending'
+    ");
+    $pending_stmt->execute([':today' => $today]);
+    $pendapatan_pending_hari_ini = (float)$pending_stmt->fetchColumn();
+} catch (PDOException $e) {
+    $pendapatan_pending_hari_ini = 0;
 }
 
 // 2. Fetch Active Members Count
@@ -207,26 +241,40 @@ try {
 <span class="material-symbols-outlined">payments</span>
 </div>
 </div>
+<?php if ($pendapatan_pending_hari_ini > 0): ?>
+<div class="flex items-center gap-1 text-secondary font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[16px]">hourglass_empty</span>
+<span><?= formatRupiah($pendapatan_pending_hari_ini) ?> menunggu konfirmasi bayar</span>
+</div>
+<?php else: ?>
 <div class="flex items-center gap-1 text-surface-tint font-label-sm text-label-sm">
 <span class="material-symbols-outlined text-[16px]">trending_up</span>
 <span>Sistem Aktif</span>
 </div>
+<?php endif; ?>
 </div>
 <!-- Card 2 -->
 <div class="bg-surface-container p-card-padding rounded-xl glowing-shadow border border-outline-variant/10 relative overflow-hidden">
 <div class="flex justify-between items-start mb-4">
 <div>
 <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider mb-1">Booking Hari Ini</p>
-<h3 class="font-headline-md text-headline-md text-primary"><?= $booking_hari_ini ?></h3>
+<h3 class="font-headline-md text-headline-md text-primary"><?= $booking_hari_ini + $booking_menunggu_hari_ini ?></h3>
 </div>
 <div class="p-2 bg-surface-container-highest rounded-lg text-primary">
 <span class="material-symbols-outlined">calendar_month</span>
 </div>
 </div>
+<?php if ($booking_menunggu_hari_ini > 0): ?>
+<div class="flex items-center gap-1 text-secondary font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[16px]">hourglass_empty</span>
+<span><?= $booking_menunggu_hari_ini ?> booking masih Menunggu</span>
+</div>
+<?php else: ?>
 <div class="flex items-center gap-1 text-surface-tint font-label-sm text-label-sm">
 <span class="material-symbols-outlined text-[16px]">trending_up</span>
 <span>Sistem Aktif</span>
 </div>
+<?php endif; ?>
 </div>
 <!-- Card 3 -->
 <div class="bg-surface-container p-card-padding rounded-xl glowing-shadow border border-outline-variant/10 relative overflow-hidden">
@@ -264,7 +312,10 @@ try {
 <!-- Table Section: Ringkasan Pendapatan Harian -->
 <div class="bg-surface-container rounded-xl border border-outline-variant/10 glowing-shadow overflow-hidden mb-section-gap">
 <div class="p-card-padding flex justify-between items-center border-b border-outline-variant/10">
+<div>
 <h3 class="font-headline-sm text-headline-sm text-primary">Ringkasan Pendapatan Harian per Fasilitas</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-1">Menampilkan 20 riwayat terbaru dari seluruh tanggal (bukan hanya hari ini)</p>
+</div>
 </div>
 <div class="overflow-x-auto">
 <table class="w-full text-left border-collapse">
